@@ -1,6 +1,10 @@
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, PI};
 
-use bevy::{ecs::query, prelude::*};
+use bevy::{
+    input::mouse::AccumulatedMouseMotion,
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+};
 
 #[derive(Component)]
 #[require(Transform)]
@@ -16,9 +20,14 @@ struct RigidBody {
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_systems(Startup, setup_scene)
+        .add_systems(Startup, (setup_scene, setup_window))
         .add_systems(Update, (handle_input, update_rigidbodies))
         .run();
+}
+
+fn setup_window(mut window: Single<&mut Window, With<PrimaryWindow>>) {
+    window.cursor_options.visible = false;
+    window.cursor_options.grab_mode = CursorGrabMode::Locked;
 }
 
 fn setup_scene(
@@ -40,6 +49,8 @@ fn setup_scene(
         },
     ));
 
+    commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 8.0, 0.0)));
+
     commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(-2.5, 4.5, 9.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -49,25 +60,48 @@ fn setup_scene(
 fn handle_input(
     mut camera: Single<&mut Transform, With<Camera>>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
 ) {
+    let (yaw, pitch, roll) = camera.rotation.to_euler(EulerRot::YXZ);
+
+    let delta_pitch = -mouse_motion.delta.y * 0.003;
+    let delta_yaw = -mouse_motion.delta.x * 0.004;
+
+    let new_pitch = (pitch + delta_pitch).clamp(-FRAC_PI_2, FRAC_PI_2);
+    let new_yaw = yaw + delta_yaw;
+
+    camera.rotation = Quat::from_euler(EulerRot::YXZ, new_yaw, new_pitch, roll);
+
+    let movement_speed = Vec3::new(10., 7., 10.);
+
+    let local_z = camera.local_z();
+    let forward = -Vec3::new(local_z.x, 0., local_z.z);
+    let right = Vec3::new(local_z.z, 0., -local_z.x);
+
     if keyboard_input.pressed(KeyCode::KeyW) {
-        camera.translation.z -= 1. * time.delta_secs();
+        camera.translation.x += forward.x * movement_speed.x * time.delta_secs();
+        camera.translation.z += forward.z * movement_speed.z * time.delta_secs();
     }
     if keyboard_input.pressed(KeyCode::KeyS) {
-        camera.translation.z += 1. * time.delta_secs();
-    }
-    if keyboard_input.pressed(KeyCode::KeyA) {
-        camera.translation.x -= 1. * time.delta_secs();
+        camera.translation.x -= forward.x * movement_speed.x * time.delta_secs();
+        camera.translation.z -= forward.z * movement_speed.z * time.delta_secs();
     }
     if keyboard_input.pressed(KeyCode::KeyD) {
-        camera.translation.x += 1. * time.delta_secs();
+        camera.translation.x += right.x * movement_speed.x * time.delta_secs();
+        camera.translation.z += right.z * movement_speed.z * time.delta_secs();
     }
+    if keyboard_input.pressed(KeyCode::KeyA) {
+        camera.translation.x -= right.x * movement_speed.x * time.delta_secs();
+        camera.translation.z -= right.z * movement_speed.z * time.delta_secs();
+    }
+
     if keyboard_input.pressed(KeyCode::Space) {
-        camera.translation.y += 1. * time.delta_secs();
+        camera.translation.y += movement_speed.y * time.delta_secs();
     }
     if keyboard_input.pressed(KeyCode::ShiftLeft) {
-        camera.translation.y -= 1. * time.delta_secs();
+        camera.translation.y -= movement_speed.y * time.delta_secs();
     }
 }
 
