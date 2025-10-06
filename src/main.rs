@@ -6,22 +6,40 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
-#[derive(Component)]
-#[require(Transform)]
-struct RigidBody {
-    position: Vec3,
-    orientation: Quat,
-    linear_momentum: Vec3,
-    angular_momentum: Vec3,
-    mass: f32,
-    bodyspace_intertia_tensor: Mat3,
-}
+#[derive(Component, Default)]
+struct Mass(f32);
+
+#[derive(Component, Default)]
+struct IntertiaTensor(Mat3);
+
+#[derive(Component, Default)]
+#[require(Transform, Mass)]
+struct LinearMomentum(Vec3);
+
+#[derive(Component, Default)]
+#[require(Transform, IntertiaTensor, Mass)]
+struct AngularMomentum(Vec3);
+
+#[derive(Component, Default)]
+#[require(LinearMomentum)]
+struct ExternalForces(Vec3);
+
+#[derive(Component, Default)]
+#[require(AngularMomentum)]
+struct ExternalTorques(Vec3);
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_systems(Startup, (setup_scene, setup_window))
-        .add_systems(Update, (handle_input, update_rigidbodies))
+        .add_systems(
+            Update,
+            (
+                handle_input,
+                update_linear_momentums,
+                update_angular_momentums,
+            ),
+        )
         .run();
 }
 
@@ -39,14 +57,10 @@ fn setup_scene(
         Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
         MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
         Transform::from_xyz(0., 0., 0.),
-        RigidBody {
-            position: Vec3::ZERO,
-            orientation: Quat::IDENTITY,
-            linear_momentum: Vec3::new(0., 0.5, 0.),
-            angular_momentum: Vec3::new(0.5, 0., 0.),
-            mass: 10.,
-            bodyspace_intertia_tensor: (10. / 6.) * Mat3::IDENTITY, // mass * length^2 / 6 * I
-        },
+        Mass(10.),
+        IntertiaTensor(5. * 3f32.recip() * Mat3::IDENTITY),
+        LinearMomentum(Vec3::new(0., 0.5, 0.)),
+        AngularMomentum(Vec3::new(0.5, 0., 0.)),
     ));
 
     commands.spawn((PointLight::default(), Transform::from_xyz(0.0, 8.0, 0.0)));
@@ -105,32 +119,56 @@ fn handle_input(
     }
 }
 
-fn update_rigidbodies(mut bodies: Query<(&mut Transform, &mut RigidBody)>, time: Res<Time>) {
-    for mut body in bodies.iter_mut() {
-        let linear_velocity = body.1.linear_momentum / body.1.mass;
+fn update_linear_momentums(
+    mut query: Query<(
+        &mut Transform,
+        &mut LinearMomentum,
+        &Mass,
+        Option<&ExternalForces>,
+    )>,
+    time: Res<Time>,
+) {
+    for (mut transform, mut linear_momentum, mass, forces_option) in query.iter_mut() {
+        let linear_velocity = linear_momentum.0 / mass.0;
+        transform.translation += linear_velocity * time.delta_secs();
 
-        let rotation = Mat3::from_quat(body.1.orientation.normalize());
+        let forces: Vec3 = match forces_option {
+            Some(forces) => forces.0,
+            None => Vec3::ZERO,
+        };
 
+        linear_momentum.0 += forces * time.delta_secs();
+    }
+}
+
+fn update_angular_momentums(
+    mut query: Query<(
+        &mut Transform,
+        &mut AngularMomentum,
+        &IntertiaTensor,
+        Option<&ExternalTorques>,
+    )>,
+    time: Res<Time>,
+) {
+    for (mut transform, mut angular_momentum, bodyspace_intertia_tensor, torques_option) in
+        query.iter_mut()
+    {
+        let rotation = Mat3::from_quat(transform.rotation.normalize());
         let worldspace_intertia_tensor =
-            rotation * body.1.bodyspace_intertia_tensor * rotation.transpose();
-        let angular_velocity = worldspace_intertia_tensor.inverse() * body.1.angular_momentum;
+            rotation * bodyspace_intertia_tensor.0 * rotation.transpose();
+        let angular_velocity = worldspace_intertia_tensor.inverse() * angular_momentum.0;
 
-        let force = Vec3::ZERO;
-        let torque = Vec3::ZERO;
+        let rotation_delta = Quat::from_rotation_z(angular_velocity.z * time.delta_secs())
+            * Quat::from_rotation_y(angular_velocity.y * time.delta_secs())
+            * Quat::from_rotation_x(angular_velocity.x * time.delta_secs());
 
-        body.1.position += linear_velocity * time.delta_secs();
+        transform.rotation = rotation_delta * transform.rotation;
 
-        let qdotx = Quat::from_rotation_x(angular_velocity.x * time.delta_secs());
-        let qdoty = Quat::from_rotation_y(angular_velocity.y * time.delta_secs());
-        let qdotz = Quat::from_rotation_z(angular_velocity.z * time.delta_secs());
-        let qdot = qdotz * qdoty * qdotx;
+        let torques: Vec3 = match torques_option {
+            Some(torques) => torques.0,
+            None => Vec3::ZERO,
+        };
 
-        body.1.orientation = qdot * body.1.orientation;
-
-        body.1.linear_momentum += force * time.delta_secs();
-        body.1.angular_momentum += torque * time.delta_secs();
-
-        body.0.translation = body.1.position;
-        body.0.rotation = body.1.orientation;
+        angular_momentum.0 += torques * time.delta_secs();
     }
 }
