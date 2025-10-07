@@ -1,10 +1,10 @@
-use std::f32::consts::FRAC_PI_2;
-
+use crate::rigidbody::ExternalPointForces;
 use bevy::{
     input::mouse::AccumulatedMouseMotion,
     prelude::*,
     window::{CursorGrabMode, PrimaryWindow},
 };
+use std::f32::consts::FRAC_PI_2;
 
 pub struct CameraPlugin;
 
@@ -26,6 +26,8 @@ fn handle_input(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
+    mut ray_cast: MeshRayCast,
+    mut commands: Commands,
 ) {
     let (yaw, pitch, roll) = camera.rotation.to_euler(EulerRot::YXZ);
 
@@ -66,4 +68,28 @@ fn handle_input(
     if keyboard_input.pressed(KeyCode::ShiftLeft) {
         camera.translation.y -= movement_speed.y * time.delta_secs();
     }
+
+    if mouse_buttons.pressed(MouseButton::Left) {
+        let dir = -Vec3::new(local_z.x, local_z.y, local_z.z).normalize();
+        let ray_dir = Dir3::new_unchecked(dir);
+        let ray = Ray3d::new(camera.translation, ray_dir);
+
+        let settings = MeshRayCastSettings::default().always_early_exit();
+
+        let hits = ray_cast.cast_ray(ray, &settings);
+
+        let force = 2. * dir.clone();
+
+        if let Some((entity, ray_mesh_hit)) = hits.first() {
+            let body_pos = ray_mesh_hit.point.clone();
+
+            commands
+                .entity(*entity)
+                .entry::<ExternalPointForces>()
+                .and_modify(move |mut point_forces| {
+                    point_forces.0.push((body_pos, force));
+                });
+        }
+    }
+    if mouse_buttons.pressed(MouseButton::Right) {}
 }
